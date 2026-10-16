@@ -51,9 +51,8 @@ type Options struct {
 // Store keeps the clients, the used identity tokens and the access token
 // signing keys in a sqlite database.
 type Store struct {
-	kv     *sqldb.KV
+	clients
 	issuer string
-	now    func() time.Time
 
 	signer    crypto.Signer
 	publicKey ed25519.PublicKey
@@ -92,9 +91,8 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{
-		kv:        kv,
+		clients:   clients{kv: kv, now: opts.Now},
 		issuer:    opts.Issuer,
-		now:       opts.Now,
 		logger:    opts.Logger,
 		signer:    opts.SigningKey,
 		publicKey: pub,

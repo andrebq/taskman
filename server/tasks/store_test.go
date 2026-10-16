@@ -272,3 +272,49 @@ func TestDeleteTaskDeletesOutput(t *testing.T) {
 		t.Fatalf("output of deleted task: %+v", got)
 	}
 }
+
+func TestAddTask(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	task := &runner.TaskDef{ID: "t1", Driver: "raw_exec", Arguments: []string{"echo", "hi"}, Env: map[string]string{"A": "1"}}
+	if err := s.AddTask(ctx, "c1", task); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddTask(ctx, "c2", &runner.TaskDef{ID: "t1", Driver: "raw_exec"}); !errors.Is(err, ErrTaskExists) {
+		t.Fatalf("same id for another client: got %v, want ErrTaskExists", err)
+	}
+	if err := s.AddTask(ctx, "c1", &runner.TaskDef{Driver: "raw_exec"}); err == nil {
+		t.Fatal("empty task id: got nil error")
+	}
+	if err := s.AddTask(ctx, "", &runner.TaskDef{ID: "t2", Driver: "raw_exec"}); err == nil {
+		t.Fatal("empty client id: got nil error")
+	}
+
+	got, err := s.ListTasks(ctx, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "t1" || got[0].Arguments[1] != "hi" || got[0].Env["A"] != "1" {
+		t.Fatalf("ListTasks: got %+v", got)
+	}
+	var doc map[string]any
+	if err := s.db.QueryRow(`SELECT document FROM tasks WHERE task_id = 't1'`).Scan(jsonScanner{&doc}); err != nil {
+		t.Fatal(err)
+	}
+	if doc["id"] != "" {
+		t.Fatalf("document keeps the id: %v", doc["id"])
+	}
+}
+
+// jsonScanner decodes a JSON column into v.
+type jsonScanner struct{ v any }
+
+func (s jsonScanner) Scan(src any) error {
+	switch b := src.(type) {
+	case []byte:
+		return json.Unmarshal(b, s.v)
+	case string:
+		return json.Unmarshal([]byte(b), s.v)
+	}
+	return errors.New("jsonScanner: not text")
+}

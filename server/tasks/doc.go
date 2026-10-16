@@ -7,7 +7,7 @@
 //	tasks (client_id, task_id, open, document, stdout_next, stderr_next)
 //	task_output (task_id, seq, document)
 //
-// To add a task, insert a row in tasks:
+// To add a task, call Store.AddTask, or insert a row in tasks:
 //
 //	INSERT INTO tasks (client_id, task_id, document)
 //	VALUES ('urn:taskman:ed25519:<key>', 'task-1',

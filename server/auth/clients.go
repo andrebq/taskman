@@ -132,7 +132,7 @@ func (s *Store) LookupKey(ctx context.Context, clientKey ed25519.PublicKey, _ *i
 
 // PutClient adds the client, or replaces the client with the same public
 // key.
-func (s *Store) PutClient(ctx context.Context, c *Client) error {
+func (s *clients) PutClient(ctx context.Context, c *Client) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func (s *Store) PutClient(ctx context.Context, c *Client) error {
 
 // GetClient returns the client with the public key. It returns ErrNotFound
 // if the key is not registered.
-func (s *Store) GetClient(ctx context.Context, publicKey ed25519.PublicKey) (*Client, error) {
+func (s *clients) GetClient(ctx context.Context, publicKey ed25519.PublicKey) (*Client, error) {
 	data, err := s.kv.Get(ctx, bucketClients, publicKey)
 	if err != nil {
 		return nil, wrap("get client", err)
@@ -160,12 +160,12 @@ func (s *Store) GetClient(ctx context.Context, publicKey ed25519.PublicKey) (*Cl
 // DeleteClient removes the client with the public key. It is not an error if
 // the key is not registered. Access tokens that the client already has stay
 // valid until they expire.
-func (s *Store) DeleteClient(ctx context.Context, publicKey ed25519.PublicKey) error {
+func (s *clients) DeleteClient(ctx context.Context, publicKey ed25519.PublicKey) error {
 	return wrap("delete client", s.kv.Delete(ctx, bucketClients, publicKey))
 }
 
 // ListClients returns all clients, sorted by public key.
-func (s *Store) ListClients(ctx context.Context) ([]*Client, error) {
+func (s *clients) ListClients(ctx context.Context) ([]*Client, error) {
 	entries, err := s.kv.List(ctx, bucketClients)
 	if err != nil {
 		return nil, wrap("list clients", err)

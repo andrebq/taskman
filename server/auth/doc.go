@@ -18,6 +18,9 @@
 //     public key of a signing key. When the signing key changes, the old
 //     public keys expire after Options.KeyGrace.
 //
+// Registry manages only the "clients" bucket. It does not need the signing
+// key, so operator tools can add and remove clients without the seed.
+//
 // The private signing key is never stored. The caller passes it to Open,
 // usually from KeyFromEnv, which derives it from a seed. To rotate it,
 // restart the server with a new seed. Open creates the database file with

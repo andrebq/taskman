@@ -17,6 +17,9 @@ var (
 	_ api.OutputWriter = (*Store)(nil)
 )
 
+// ErrTaskExists means that AddTask got a task ID that is in use.
+var ErrTaskExists = errors.New("tasks: task exists")
+
 const schema = `
 CREATE TABLE IF NOT EXISTS tasks (
 	client_id   TEXT    NOT NULL CHECK (client_id <> ''),
@@ -57,6 +60,36 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
+
+// AddTask adds an open task for the client. task.ID is the task_id, and
+// the rest of task is the document. It returns ErrTaskExists if a task with
+// the same ID exists, for this client or for another client.
+func (s *Store) AddTask(ctx context.Context, clientID string, task *runner.TaskDef) error {
+	if clientID == "" {
+		return errors.New("tasks: client id is empty")
+	}
+	if task.ID == "" {
+		return errors.New("tasks: task id is empty")
+	}
+	doc := *task
+	doc.ID = "" // the task_id column has the ID
+	data, err := json.Marshal(&doc)
+	if err != nil {
+		return fmt.Errorf("tasks: add: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO tasks (client_id, task_id, document) VALUES (?, ?, ?) ON CONFLICT (task_id) DO NOTHING`,
+		clientID, task.ID, data)
+	if err != nil {
+		return fmt.Errorf("tasks: add: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("tasks: add: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("%w: %q", ErrTaskExists, task.ID)
+	}
+	return nil
+}
 
 // ListTasks implements api.TaskLister. It returns the open tasks of the
 // client, in the order that they were inserted.
