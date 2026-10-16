@@ -25,10 +25,15 @@ func main() {
 	}
 }
 
+// version is the release tag. The release workflow sets it with
+// -ldflags "-X main.version=...".
+var version = "dev"
+
 func newApp() *cli.Command {
 	return &cli.Command{
-		Name:  "taskman",
-		Usage: "run tasks on remote agents",
+		Name:    "taskman",
+		Usage:   "run tasks on remote agents",
+		Version: version,
 		Commands: []*cli.Command{
 			serverCommand(),
 			agentCommand(),

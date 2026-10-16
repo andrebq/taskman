@@ -1,0 +1,99 @@
+# Tests and builds taskman on each push and pull request. For a tag that
+# starts with "v", it also creates a GitHub release with the Linux binaries,
+# checksums.txt and install.sh.
+#
+# The asset names do not have the version, so this URL always gets the
+# newest release:
+#   https://github.com/<owner>/<repo>/releases/latest/download/<asset>
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -race ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        env:
+          # modernc.org/sqlite does not need cgo, so the binary is static.
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          version="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            version="dev-${GITHUB_SHA::12}"
+          fi
+          mkdir -p dist
+          go build -trimpath \
+            -ldflags "-s -w -X main.version=${version}" \
+            -o "dist/taskman-linux-${GOARCH}" ./cmd/taskman
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taskman-linux-${{ matrix.goarch }}
+          path: dist/taskman-linux-${{ matrix.goarch }}
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: taskman-linux-*
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          cp ../install.sh .
+          sha256sum taskman-linux-* install.sh > checksums.txt
+          cat checksums.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          # A tag with a "-" (for example v1.2.0-rc.1) is a prerelease.
+          # The "latest" download URL skips prereleases.
+          prerelease=""
+          case "${tag}" in *-*) prerelease="--prerelease" ;; esac
+          if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # A re-run of the workflow replaces the assets.
+            gh release upload "${tag}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${tag}" dist/* --repo "${GITHUB_REPOSITORY}" \
+              --title "${tag}" --generate-notes --verify-tag ${prerelease}
+          fi
