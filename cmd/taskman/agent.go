@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
@@ -55,8 +56,40 @@ func agentCommand() *cli.Command {
 				Flags:  cfg.flags(),
 				Action: cfg.run,
 			},
+			{
+				Name:  "pubkey",
+				Usage: "write the public key of the agent",
+				Description: "The agent key comes from the seed in $" + agent.EnvSeed + ".\n" +
+					"Give the public key to \"taskman server registry new-agent --pubkey\".",
+				Action: func(_ context.Context, cmd *cli.Command) error {
+					pub, err := agentPublicKey()
+					if err != nil {
+						return err
+					}
+					fmt.Fprintln(cmd.Root().Writer, base64.RawURLEncoding.EncodeToString(pub))
+					return nil
+				},
+			},
 		},
 	}
+}
+
+// agentPublicKey returns the public key of the key that the seed in
+// agent.EnvSeed gives.
+func agentPublicKey() (ed25519.PublicKey, error) {
+	key, err := agent.KeyFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	return publicKeyOf(key)
+}
+
+func publicKeyOf(key crypto.Signer) (ed25519.PublicKey, error) {
+	pub, ok := key.Public().(ed25519.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("agent key is %T, want ed25519", key.Public())
+	}
+	return pub, nil
 }
 
 func (c *agentConfig) flags() []cli.Flag {
@@ -147,9 +180,9 @@ func (c *agentConfig) run(ctx context.Context, _ *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	pub, ok := key.Public().(ed25519.PublicKey)
-	if !ok {
-		return fmt.Errorf("agent key is %T, want ed25519", key.Public())
+	pub, err := publicKeyOf(key)
+	if err != nil {
+		return err
 	}
 	// Log the identity first, so that an operator can register the agent
 	// with "taskman server registry new-agent --pubkey".

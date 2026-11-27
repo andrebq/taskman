@@ -17,8 +17,24 @@ var (
 	_ api.OutputWriter = (*Store)(nil)
 )
 
-// ErrTaskExists means that AddTask got a task ID that is in use.
-var ErrTaskExists = errors.New("tasks: task exists")
+var (
+	// ErrTaskExists means that AddTask got a task ID that is in use.
+	ErrTaskExists = errors.New("tasks: task exists")
+	// ErrTaskNotFound means that GetTask got a task ID that is not in use.
+	ErrTaskNotFound = errors.New("tasks: task not found")
+)
+
+// Task is a stored task with the output that the agent uploaded for it.
+type Task struct {
+	// ClientID is the client ID of the agent that runs the task.
+	ClientID string
+	Def      runner.TaskDef
+	// Open is true until the agent uploads the output with done set.
+	Open bool
+	// Outputs has the uploads in the order that the server received them.
+	// Each upload has only the lines that were new.
+	Outputs []runner.TaskOutput
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS tasks (
@@ -89,6 +105,54 @@ func (s *Store) AddTask(ctx context.Context, clientID string, task *runner.TaskD
 		return fmt.Errorf("%w: %q", ErrTaskExists, task.ID)
 	}
 	return nil
+}
+
+// GetTask returns the task with its output. It returns ErrTaskNotFound if
+// the task does not exist. It is for operators: it does not check the client.
+func (s *Store) GetTask(ctx context.Context, taskID string) (*Task, error) {
+	// One read transaction, so that the task state and the output agree.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("tasks: get: %w", err)
+	}
+	defer tx.Rollback()
+
+	task := &Task{}
+	var doc []byte
+	err = tx.QueryRowContext(ctx,
+		`SELECT client_id, open, document FROM tasks WHERE task_id = ?`, taskID,
+	).Scan(&task.ClientID, &task.Open, &doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: %q", ErrTaskNotFound, taskID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("tasks: get: %w", err)
+	}
+	if err := json.Unmarshal(doc, &task.Def); err != nil {
+		return nil, fmt.Errorf("tasks: task %q has a bad document: %w", taskID, err)
+	}
+	task.Def.ID = taskID
+
+	rows, err := tx.QueryContext(ctx,
+		`SELECT document FROM task_output WHERE task_id = ? ORDER BY seq`, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("tasks: get: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var out runner.TaskOutput
+		if err := rows.Scan(&doc); err != nil {
+			return nil, fmt.Errorf("tasks: get: %w", err)
+		}
+		if err := json.Unmarshal(doc, &out); err != nil {
+			return nil, fmt.Errorf("tasks: task %q has a bad output document: %w", taskID, err)
+		}
+		task.Outputs = append(task.Outputs, out)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("tasks: get: %w", err)
+	}
+	return task, nil
 }
 
 // ListTasks implements api.TaskLister. It returns the open tasks of the

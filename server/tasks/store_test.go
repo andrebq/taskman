@@ -318,3 +318,42 @@ func (s jsonScanner) Scan(src any) error {
 	}
 	return errors.New("jsonScanner: not text")
 }
+
+func TestGetTask(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	if _, err := s.GetTask(ctx, "t1"); !errors.Is(err, ErrTaskNotFound) {
+		t.Fatalf("task that does not exist: got %v, want ErrTaskNotFound", err)
+	}
+	def := &runner.TaskDef{ID: "t1", Driver: "raw_exec", Arguments: []string{"echo", "hi"}}
+	if err := s.AddTask(ctx, "client-a", def); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.GetTask(ctx, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !task.Open || task.ClientID != "client-a" || task.Def.ID != "t1" || task.Def.Driver != "raw_exec" || len(task.Outputs) != 0 {
+		t.Fatalf("new task: got %+v", task)
+	}
+
+	if err := s.WriteOutput(ctx, "client-a", &runner.TaskOutput{TaskID: "t1", Stdout: lines(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteOutput(ctx, "client-a", &runner.TaskOutput{TaskID: "t1", Stderr: lines(0), Done: true, ExitCode: 3, Error: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	task, err = s.GetTask(ctx, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Open || len(task.Outputs) != 2 {
+		t.Fatalf("done task: got %+v", task)
+	}
+	if first := task.Outputs[0]; len(first.Stdout) != 1 || first.Done {
+		t.Fatalf("first output: got %+v", first)
+	}
+	if last := task.Outputs[1]; !last.Done || last.ExitCode != 3 || last.Error != "failed" || len(last.Stderr) != 1 {
+		t.Fatalf("last output: got %+v", last)
+	}
+}

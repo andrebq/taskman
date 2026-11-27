@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
@@ -36,6 +37,7 @@ func registryCommand() *cli.Command {
 		Commands: []*cli.Command{
 			newAgentCommand(),
 			newTaskCommand(),
+			showTaskCommand(),
 		},
 	}
 }
@@ -186,6 +188,96 @@ func (c *newTaskConfig) run(ctx context.Context, cmd *cli.Command) error {
 	}
 	fmt.Fprintf(w, "Added task %s for agent %s\n", task.ID, clientID)
 	return nil
+}
+
+// showTaskConfig has the settings of "taskman server registry show-task".
+type showTaskConfig struct {
+	DB   string
+	ID   string
+	Wait time.Duration
+}
+
+func showTaskCommand() *cli.Command {
+	cfg := &showTaskConfig{}
+	return &cli.Command{
+		Name:  "show-task",
+		Usage: "write the status and the output of a task",
+		Description: "The status is \"open\" until the agent sends the final status of the task.\n" +
+			"After that, the status is \"done\" with the exit code.",
+		Flags: []cli.Flag{
+			dbFlag(&cfg.DB),
+			&cli.StringFlag{
+				Name:        "id",
+				Usage:       "ID of the task",
+				Required:    true,
+				Destination: &cfg.ID,
+			},
+			&cli.DurationFlag{
+				Name:        "wait",
+				Usage:       "how long the command waits for an open task to be done; 0 does not wait",
+				Destination: &cfg.Wait,
+			},
+		},
+		Action: cfg.run,
+	}
+}
+
+const showTaskPollInterval = 500 * time.Millisecond
+
+func (c *showTaskConfig) run(ctx context.Context, cmd *cli.Command) error {
+	store, err := tasks.Open(ctx, c.DB)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	deadline := time.Now().Add(c.Wait)
+	for {
+		task, err := store.GetTask(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		if !task.Open || !time.Now().Before(deadline) {
+			writeTask(cmd.Root().Writer, task)
+			if task.Open && c.Wait > 0 {
+				return fmt.Errorf("task %s is still open after %s", c.ID, c.Wait)
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(showTaskPollInterval):
+		}
+	}
+}
+
+// writeTask writes the status of the task, and then its output lines in the
+// order that the server received them.
+func writeTask(w io.Writer, task *tasks.Task) {
+	fmt.Fprintf(w, "task:   %s\n", task.Def.ID)
+	fmt.Fprintf(w, "agent:  %s\n", task.ClientID)
+	status := "open"
+	if !task.Open {
+		status = "done"
+		// The upload that closed the task is the last one.
+		if n := len(task.Outputs); n > 0 {
+			last := task.Outputs[n-1]
+			status = fmt.Sprintf("done, exit code %d", last.ExitCode)
+			if last.Error != "" {
+				status += fmt.Sprintf(", error: %s", last.Error)
+			}
+		}
+	}
+	fmt.Fprintf(w, "status: %s\n", status)
+	for _, out := range task.Outputs {
+		for _, l := range out.Stdout {
+			fmt.Fprintf(w, "stdout: %s\n", l.Content)
+		}
+		for _, l := range out.Stderr {
+			fmt.Fprintf(w, "stderr: %s\n", l.Content)
+		}
+	}
 }
 
 // readTask reads one runner.TaskDef as JSON from r, and checks it.
