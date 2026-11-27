@@ -68,3 +68,4 @@ echo
 echo "Next steps:"
 echo "  taskman helpers server install-systemd --help"
 echo "  taskman helpers agent install-systemd --help"
+echo "  on Bazzite Linux, install-agent-bazzite.sh installs and starts the agent"

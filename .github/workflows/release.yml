@@ -1,6 +1,6 @@
 # Tests and builds taskman on each push and pull request. For a tag that
 # starts with "v", it also creates a GitHub release with the Linux binaries,
-# checksums.txt and install.sh.
+# checksums.txt, install.sh and install-agent-bazzite.sh.
 #
 # The asset names do not have the version, so this URL always gets the
 # newest release:
@@ -78,8 +78,8 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
-          cp ../install.sh .
-          sha256sum taskman-linux-* install.sh > checksums.txt
+          cp ../install.sh ../install-agent-bazzite.sh .
+          sha256sum taskman-linux-* install.sh install-agent-bazzite.sh > checksums.txt
           cat checksums.txt
       - name: Publish release
         env:
